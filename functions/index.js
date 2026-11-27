@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { parseManualLunch, manualLunchDocuments } = require("./manual-lunch");
 const {
   storagePathFromGalleryPhoto,
   galleryPhotoKey,
@@ -3789,6 +3790,7 @@ exports.monitorWorkSupervisionOnTaskChange = onDocumentWritten({
 }, async (event) => {
   const before = event.data?.before?.data() || {};
   const after = event.data?.after?.data() || {};
+  if (after.manuallyCreatedCompletedLunch === true || before.manuallyCreatedCompletedLunch === true) return;
   if (supervisionTaskSignature(before) === supervisionTaskSignature(after)) return;
   await Promise.all([
     evaluateWorkSupervision({ source: "task_change" }),
@@ -3838,6 +3840,7 @@ exports.reconcileTaskQueueOnChange = onDocumentWritten({
 }, async (event) => {
   const before = { id: event.params.taskId, ...(event.data?.before?.data() || {}) };
   const after = { id: event.params.taskId, ...(event.data?.after?.data() || {}) };
+  if (after.manuallyCreatedCompletedLunch === true || before.manuallyCreatedCompletedLunch === true) return;
   if (taskQueueSignature(before) === taskQueueSignature(after)) return;
   const beforeUid = String(before.assignedToUid || "");
   const afterUid = String(after.assignedToUid || "");
@@ -3854,6 +3857,8 @@ exports.monitorWorkSupervisionOnWorkOrderChange = onDocumentWritten({
   memory: "256MiB",
   maxInstances: 5
 }, async (event) => {
+  if (event.data?.after?.data()?.manuallyCreatedCompletedLunch === true
+    || event.data?.before?.data()?.manuallyCreatedCompletedLunch === true) return;
   const beforeStatus = String(event.data?.before?.data()?.status || "");
   const afterStatus = String(event.data?.after?.data()?.status || "");
   if (beforeStatus === afterStatus) return;
@@ -5181,6 +5186,7 @@ exports.syncHotelBudgetAndOvertimeLunch = onDocumentWritten({
   const afterTask = afterSnapshot?.exists ? afterSnapshot.data() : null;
 
   // Tách Phiếu khỏi lịch chỉ đổi metadata của task nháp, không tính lại Hotel/Ship.
+  if (afterTask?.manuallyCreatedCompletedLunch === true || beforeTask?.manuallyCreatedCompletedLunch === true) return;
   if (isScheduledDraftConversionUpdate(beforeTask, afterTask)) return;
 
   const photoUpdateAction = taskPhotoUpdateAction(beforeTask, afterTask);
@@ -6613,6 +6619,61 @@ async function deleteInvalidConversionMediaBestEffort(task = {}) {
     }
   }));
 }
+
+// A completed lunch entry is an accounting record, not an assignment. In
+// particular, never write notifications or end the employee's current task.
+exports.createCompletedLunchBreaks = onCall({
+  region: REGION,
+  secrets: [workOrderSettingsPassword],
+  timeoutSeconds: 60,
+  memory: "256MiB",
+  maxInstances: 10
+}, async (request) => {
+  const adminUid = assertAuthenticated(request);
+  const adminProfile = await assertAdmin(adminUid);
+  const secret = workOrderSettingsPassword.value();
+  if (!secret) throw new HttpsError("failed-precondition", "Chưa cấu hình mật khẩu Cài đặt trên máy chủ.");
+  verifyAuthorizationToken(request.data?.authorizationToken, adminUid, secret);
+  let input;
+  try { input = parseManualLunch(request.data); }
+  catch (error) { throw new HttpsError("invalid-argument", error.message); }
+  const now = Timestamp.now();
+  if (input.atMs > now.toMillis()) {
+    throw new HttpsError("invalid-argument", "Chỉ được tạo Phiếu nghỉ trưa vào thời điểm hiện tại hoặc quá khứ.");
+  }
+  const key = crypto.createHash("sha256").update(`${adminUid}:${input.requestId}`).digest("hex");
+  const receiptRef = db.doc(`manualLunchRequests/${key}`);
+  const fingerprint = JSON.stringify([input.date, input.time, input.minutes, input.employeeUids]);
+  return db.runTransaction(async (transaction) => {
+    const receipt = await transaction.get(receiptRef);
+    if (receipt.exists) {
+      const previous = receipt.data();
+      if (previous.fingerprint !== fingerprint) throw new HttpsError("already-exists", "Mã yêu cầu đã được sử dụng cho nội dung khác.");
+      return { createdCount: previous.createdCount, alreadyCreated: true };
+    }
+    const employees = await transaction.getAll(...input.employeeUids.map((uid) => db.doc(`users/${uid}`)));
+    if (employees.some((employee) => !employee.exists || employee.data()?.role !== "employee")) {
+      throw new HttpsError("failed-precondition", "Có nhân viên không còn tồn tại hoặc không còn là tài khoản nhân viên. Vui lòng chọn lại.");
+    }
+    const at = Timestamp.fromMillis(input.atMs);
+    const adminName = String(adminProfile.name || "Admin").slice(0, 120);
+    employees.forEach((employee) => {
+      const suffix = crypto.createHash("sha256").update(employee.id).digest("hex").slice(0, 24);
+      const id = `manualLunch_${key}_${suffix}`;
+      const records = manualLunchDocuments({
+        id, employee: { uid: employee.id, name: String(employee.data().name || "Nhân viên").slice(0, 120) },
+        adminUid, adminName, at, recordedAt: now, date: input.date,
+        minutes: input.minutes, result: completedLunchResultFields(input.minutes)
+      });
+      transaction.create(db.doc(`workOrders/${id}`), records.workOrder);
+      transaction.create(db.doc(`tasks/${id}`), records.task);
+    });
+    transaction.create(receiptRef, {
+      fingerprint, createdCount: employees.length, recordedAt: now, recordedByUid: adminUid
+    });
+    return { createdCount: employees.length, alreadyCreated: false };
+  });
+});
 
 function completedLunchResultFields(actualMinutes) {
   const actual = Math.max(0, Math.trunc(Number(actualMinutes || 0)));

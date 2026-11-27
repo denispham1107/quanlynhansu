@@ -133,7 +133,9 @@ await Promise.all(noCacheResult.waits);
 console.log("PASS | Service worker kích hoạt an toàn, ép tab cũ nạp lại khi nâng cấp và vẫn trả cache nhanh khi mạng chậm.");
 
 const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "index.html"), "utf8");
-assert.match(html, /import\("\.\/app\.js\?v=20261014-startup-v151"\)/);
+const appShellPath = /"(\.\/app\.js\?v=[^"]+)"/.exec(source)?.[1];
+assert.ok(appShellPath, "Service worker must cache the versioned app module");
+assert.ok(html.includes(`import("${appShellPath}")`), "HTML and service worker must use the same app version");
 const bootstrap = html.match(/<script>\s*(\(\(\) => \{[\s\S]*?\}\)\(\);)\s*<\/script>/)?.[1];
 assert.ok(bootstrap, "Không tìm thấy mã khởi tạo PWA");
 const bootstrapEvents = new Map();

@@ -69,7 +69,14 @@ const impl = {
   getDocFromServer: async (ref) => impl.getDoc(ref), getDocs: async (ref) => snap(dataFor(ref)), getDocsFromServer: async (ref) => snap(dataFor(ref)),
   disableNetwork: async () => {}, enableNetwork: async () => { test.reconnects += 1; test.callbacks.forEach((emit) => emit()); },
   Timestamp: TestTimestamp, serverTimestamp: () => TestTimestamp.now(),
-  httpsCallable: () => async () => ({ data: {} }), isSupported: async () => false,
+  httpsCallable: (_functions, name) => async (data) => {
+    if(name === 'createCompletedLunchBreaks') {
+      (test.lunchCalls ||= []).push(data);
+      if(test.failLunch) { test.failLunch=false; throw new Error('Mạng gián đoạn'); }
+      return {data:{createdCount:data.employeeUids.length}};
+    }
+    return { data: {} };
+  }, isSupported: async () => false,
   writeBatch: () => ({ update() {}, delete() {}, set() {}, commit: async () => {} })
 };
 ${sdkNames.map((name) => `export const ${name} = impl.${name} || (() => ({}));`).join("\n")}
@@ -81,7 +88,13 @@ const server = createServer((request, response) => {
   const file = path === "/" ? "index.html" : path.slice(1);
   if (file.includes("..") || !existsSync(join(root, file))) { response.writeHead(404); response.end(); return; }
   let content = readFileSync(join(root, file));
-  if (file === "app.js") content = Buffer.from(content.toString().replace(/https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-[a-z]+\.js/g, "/sdk.mjs"));
+  if (file === "app.js") content = Buffer.from(content.toString().replace(/https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.5\/firebase-[a-z]+\.js/g, "/sdk.mjs") + `
+    window.__openManualLunchTest = () => {
+      state.workOrderSettingsAuthorizationToken='test-session';
+      state.workOrderSettingsAuthorizationExpiresAt=Date.now()+600000;
+      openWorkOrderSettingsModal();
+    };
+  `);
   if (file === "startup-sync.mjs") content = Buffer.from(content.toString().replace("timeoutMs = 8000", "timeoutMs = 500"));
   response.setHeader("Content-Type", file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css" : /\.(?:js|mjs)$/.test(file) ? "text/javascript" : "application/octet-stream");
   response.end(content);
@@ -125,6 +138,36 @@ try {
     console.log(`PASS | Runtime ${scenario.name} | dữ liệu chính ${Date.now()-start}ms; lịch sử lớn chưa trả về`);
     await send("Page.removeScriptToEvaluateOnNewDocument",{identifier:initializer.identifier});
   }
+  const lunch = await send("Runtime.evaluate", { awaitPromise:true,returnByValue:true,expression:`(async () => {
+    window.__openManualLunchTest();
+    const el=id=>document.getElementById(id);
+    el('manualLunchDate').value='2020-02-29';
+    el('manualLunchTimePicker').open=true;
+    el('manualLunchPickHour').value='13'; el('manualLunchPickMinute').value='07';
+    el('manualLunchApplyTime').click();
+    const picked=el('manualLunchTime').value;
+    el('manualLunchHours').value='1'; el('manualLunchMinutes').value='15';
+    el('manualLunchEmployees').querySelectorAll('input').forEach(input=>input.checked=true);
+    window.__SDK_TEST__.failLunch=true;
+    const submit=async()=>{el('manualLunchForm').requestSubmit();await new Promise(done=>setTimeout(done,30));};
+    await submit();
+    const failed=el('manualLunchResult').textContent;
+    await submit();
+    const success=el('manualLunchResult').textContent;
+    const checked=el('manualLunchEmployees').querySelectorAll('input:checked').length;
+    el('manualLunchEmployees').querySelector('input').checked=true;
+    el('manualLunchDate').value='2099-01-01';
+    el('manualLunchForm').dispatchEvent(new Event('submit',{cancelable:true}));
+    return {picked,failed,success,checked,calls:window.__SDK_TEST__.lunchCalls,error:el('manualLunchResult').textContent,
+      settingsOpen:!el('workOrderSettingsModal').classList.contains('hidden')};
+  })()` });
+  const lr=lunch.result.value;
+  assert.equal(lr.picked,'13:07'); assert.match(lr.failed,/Mạng gián đoạn/);
+  assert.match(lr.success,/Đã tạo 2 Phiếu/); assert.equal(lr.checked,0); assert.equal(lr.calls.length,2);
+  assert.equal(lr.calls[0].requestId,lr.calls[1].requestId); assert.equal(lr.calls[1].minutes,75);
+  assert.match(lr.error,/hiện tại hoặc quá khứ/); assert.ok(lr.settingsOpen);
+  assert.deepEqual(errors,[]);
+  console.log('PASS | Manual lunch runtime: 24h picker, multi employee, retry, duration and future validation');
   const realSdk = await send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async () => {
     const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js');
     const f = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js');

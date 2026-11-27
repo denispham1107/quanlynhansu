@@ -376,3 +376,26 @@ input:focus, select:focus, textarea:focus {
 .dashboard-sync-notice.hidden { display: none; }
 .dashboard-sync-notice > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .dashboard-sync-notice > button { min-width: 0; max-width: 100%; white-space: normal; }
+/* Completed lunch entries in Settings: native controls must shrink on iOS. */
+.manual-lunch-section { margin-bottom: 20px; min-width: 0; border-color: #99f6e4; background: #f0fdfa; }
+.manual-lunch-section *, .manual-lunch-grid > * { min-width: 0; box-sizing: border-box; }
+.manual-lunch-section label { display: grid; gap: 6px; font-weight: 700; }
+.manual-lunch-section input, .manual-lunch-section select { width: 100%; max-width: 100%; min-width: 0; }
+.manual-lunch-section fieldset { margin: 0; padding: 10px; border: 1px solid #b9ded7; border-radius: 12px; }
+.manual-lunch-section legend { padding: 0 5px; font-weight: 800; }
+.manual-lunch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.manual-lunch-native-shell { display: block; width: 100%; min-width: 0; overflow: hidden; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 12px; background: white; }
+.manual-lunch-native-shell:focus-within { outline: 2px solid #2563eb; outline-offset: 1px; }
+.manual-lunch-native-shell input, .manual-lunch-native-shell select { border: 0 !important; border-radius: 0; box-shadow: none !important; outline: 0; }
+.manual-lunch-employee-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-height: 200px; overflow-y: auto; }
+.manual-lunch-employee-list label { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 10px; background: white; overflow-wrap: anywhere; }
+.manual-lunch-employee-list input { flex: 0 0 18px; width: 18px; height: 18px; }
+.manual-lunch-duration-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 8px; }
+.manual-lunch-duration-grid > span { padding-bottom: 12px; font-weight: 900; }
+.manual-lunch-clock details { margin-top: 6px; }
+.manual-lunch-clock summary { cursor: pointer; color: #0f766e; font-size: 13px; }
+.manual-lunch-clock details[open] { display: grid; gap: 8px; }
+.manual-lunch-section button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .manual-lunch-grid, .manual-lunch-employee-list { grid-template-columns: minmax(0, 1fr); }
+}

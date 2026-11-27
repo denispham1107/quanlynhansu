@@ -7761,6 +7761,9 @@
     }
 
     #workOrderSettingsModal .work-order-settings-card {
+      display: flex;
+      flex-direction: column;
+      padding: 0;
       width: min(620px, calc(100vw - 32px));
       max-height: min(86dvh, 760px);
       min-height: 0;
@@ -7779,6 +7782,7 @@
     }
 
     #workOrderSettingsModal .work-order-settings-scroll {
+      flex: 1 1 auto;
       width: 100%;
       max-height: min(86dvh, 760px);
       min-height: 0;
@@ -12136,6 +12140,44 @@
         <button class="icon-btn" type="button" data-close-work-order-settings aria-label="Đóng Cài đặt">×</button>
       </div>
 
+      <form id="manualLunchForm" class="form-stack work-order-setting-section manual-lunch-section">
+        <div>
+          <strong>Tạo Phiếu nghỉ trưa đã hoàn thành</strong>
+          <p class="work-order-setting-help">Ghi bổ sung giờ nghỉ trưa vào hiện tại hoặc quá khứ. Thời gian được cộng dồn như Phiếu nghỉ trưa bình thường. Không gửi thông báo cho nhân viên.</p>
+        </div>
+        <fieldset class="manual-lunch-employees">
+          <legend>Nhân viên</legend>
+          <div id="manualLunchEmployees" class="manual-lunch-employee-list"></div>
+        </fieldset>
+        <div class="manual-lunch-grid">
+          <label>Ngày tạo Phiếu
+            <span class="manual-lunch-native-shell"><input id="manualLunchDate" type="date" min="2000-01-01" required /></span>
+          </label>
+          <div class="manual-lunch-clock">
+            <label for="manualLunchTime">Giờ tạo Phiếu (24 giờ)</label>
+            <input id="manualLunchTime" type="text" inputmode="numeric" placeholder="HH:mm" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" required />
+            <details id="manualLunchTimePicker">
+              <summary>Chọn giờ, phút</summary>
+              <div class="manual-lunch-grid">
+                <label>Giờ<span class="manual-lunch-native-shell"><select id="manualLunchPickHour" aria-label="Chọn giờ từ 00 đến 23"></select></span></label>
+                <label>Phút<span class="manual-lunch-native-shell"><select id="manualLunchPickMinute" aria-label="Chọn phút từ 00 đến 59"></select></span></label>
+              </div>
+              <button id="manualLunchApplyTime" class="btn ghost small" type="button">Dùng giờ này</button>
+            </details>
+          </div>
+        </div>
+        <fieldset class="manual-lunch-duration">
+          <legend>Thời gian nghỉ trưa cộng thêm</legend>
+          <div class="manual-lunch-duration-grid">
+            <label>Giờ<input id="manualLunchHours" type="number" min="0" max="168" step="1" value="0" required /></label>
+            <span aria-hidden="true">:</span>
+            <label>Phút<input id="manualLunchMinutes" type="number" min="0" max="59" step="1" value="30" required /></label>
+          </div>
+        </fieldset>
+        <p id="manualLunchResult" class="work-order-setting-help" role="status" aria-live="polite"></p>
+        <button id="createManualLunchBtn" class="btn primary" type="submit">Tạo Phiếu nghỉ trưa đã hoàn thành</button>
+      </form>
+
       <form id="workOrderSettingsForm" class="form-stack work-order-settings-form">
         <section class="work-order-setting-section is-time-setting">
           <label class="work-order-setting-toggle-row" for="enableMaxExtendMinutes">
@@ -12469,7 +12511,7 @@
   </div>
 
   <script type="module">
-    import("./app.js?v=20261014-startup-v151").catch((error) => {
+    import("./app.js?v=20261127-manual-lunch-v152").catch((error) => {
       console.error("Không tải được ứng dụng:", error);
       window.__CULAO_STARTUP__?.recover();
     });

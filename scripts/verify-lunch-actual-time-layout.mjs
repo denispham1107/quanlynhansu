@@ -121,6 +121,45 @@ try {
     console.log(`${pass ? "PASS" : "FAIL"} | ${width}x${height} | scroll ${result.bodyScrollWidth}/${width}`);
     if (!pass) failures.push({ width, height, result });
   }
+  await send("Runtime.evaluate", { expression: `(() => {
+    document.getElementById("actualTimeEditModal").classList.add("hidden");
+    document.body.classList.remove("completed-actual-time-edit-open");
+    document.querySelector(".lunch-break-history-box").remove();
+    document.getElementById("workOrderSettingsModal").classList.remove("hidden");
+    document.body.classList.add("work-order-settings-open");
+    document.getElementById("manualLunchEmployees").innerHTML = Array.from({length:8},(_,i) => '<label><input type="checkbox"/><span>Nhân viên có tên rất dài để kiểm tra xuống dòng và không tràn lề '+i+'</span></label>').join('');
+    for (const [id,count] of [["manualLunchPickHour",24],["manualLunchPickMinute",60]]) {
+      document.getElementById(id).innerHTML = Array.from({length:count},(_,i)=>'<option>'+String(i).padStart(2,'0')+'</option>').join('');
+    }
+    document.getElementById("manualLunchTimePicker").open = true;
+    document.getElementById("manualLunchResult").textContent = 'Đã tạo 8 Phiếu nghỉ trưa đã hoàn thành, mỗi Phiếu 1 giờ 30 phút. Không gửi thông báo cho nhân viên.';
+  })()` });
+  for (const [width,height] of [...profiles,[1024,768],[1440,900]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width,height,deviceScaleFactor:1,mobile:width<1100 });
+    await delay(100);
+    const response = await send("Runtime.evaluate", { returnByValue:true, expression:`(() => {
+      const card=document.querySelector('#workOrderSettingsModal .modal-card');
+      const scroll=card.querySelector('.work-order-settings-scroll');
+      scroll.scrollTop=0;
+      const form=document.getElementById('manualLunchForm');
+      const rect=(el)=>el.getBoundingClientRect();
+      const c=rect(card), s=rect(scroll), f=rect(form);
+      const outside=[...form.querySelectorAll('input,select,button,fieldset,label,details')].filter(el=>{
+        const r=rect(el);return r.width && (r.left<f.left-1||r.right>f.right+1);
+      }).map(el=>el.id||el.tagName);
+      const pickerLabels=[...document.querySelectorAll('#manualLunchTimePicker label')].map(rect);
+      return { outside,cardInViewport:c.left>=0&&c.right<=innerWidth+1&&c.top>=0&&c.bottom<=innerHeight+1,
+        scrollInCard:s.left>=c.left&&s.right<=c.right+1&&s.top>=c.top&&s.bottom<=c.bottom+1,
+        noOverflow:form.scrollWidth<=form.clientWidth&&scroll.scrollWidth<=scroll.clientWidth&&document.documentElement.scrollWidth<=innerWidth,
+        scrollInside:getComputedStyle(card).overflowY==='hidden'&&getComputedStyle(scroll).overflowY==='auto',
+        nativeStacked:innerWidth>640||pickerLabels[1].top>=pickerLabels[0].bottom,
+        card:{left:c.left,right:c.right,top:c.top,bottom:c.bottom},form:{width:f.width,scrollWidth:form.scrollWidth} };
+    })()` });
+    const r=response.result.value;
+    const pass=r.cardInViewport&&r.scrollInCard&&r.noOverflow&&r.scrollInside&&r.nativeStacked&&!r.outside.length;
+    console.log(`${pass?'PASS':'FAIL'} | Completed lunch settings ${width}x${height}`);
+    if(!pass) failures.push({width,height,result:r});
+  }
   if (failures.length) {
     console.error(JSON.stringify(failures, null, 2));
     process.exitCode = 1;

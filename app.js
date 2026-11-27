@@ -1,5 +1,5 @@
 import { firebaseConfig } from "./firebase-config.js?v=20260905-push-vapid-fix-v67";
-import { subscribeProgressively, createSyncRecovery } from "./startup-sync.mjs?v=20261014-startup-v151";
+import { subscribeProgressively, createSyncRecovery } from "./startup-sync.mjs?v=20261127-manual-lunch-v152";
 import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   getAuth,
@@ -154,6 +154,7 @@ const editCompletedLunchActualTimeCallable = httpsCallable(
   functions,
   "editCompletedLunchActualTime"
 );
+const createCompletedLunchBreaksCallable = httpsCallable(functions, "createCompletedLunchBreaks");
 const deleteGalleryPhotosCallable = httpsCallable(functions, "deleteGalleryPhotos");
 const updateEmployeeProfileCallable = httpsCallable(functions, "updateEmployeeProfile");
 const assignDraftTaskFromSupervisionLunchCallable = httpsCallable(
@@ -1207,6 +1208,18 @@ const els = {
   toggleWorkOrderSettingsPasswordBtn: $("#toggleWorkOrderSettingsPasswordBtn"),
   workOrderSettingsModal: $("#workOrderSettingsModal"),
   workOrderSettingsForm: $("#workOrderSettingsForm"),
+  manualLunchForm: $("#manualLunchForm"),
+  manualLunchEmployees: $("#manualLunchEmployees"),
+  manualLunchDate: $("#manualLunchDate"),
+  manualLunchTime: $("#manualLunchTime"),
+  manualLunchHours: $("#manualLunchHours"),
+  manualLunchMinutes: $("#manualLunchMinutes"),
+  manualLunchTimePicker: $("#manualLunchTimePicker"),
+  manualLunchPickHour: $("#manualLunchPickHour"),
+  manualLunchPickMinute: $("#manualLunchPickMinute"),
+  manualLunchApplyTime: $("#manualLunchApplyTime"),
+  manualLunchResult: $("#manualLunchResult"),
+  createManualLunchBtn: $("#createManualLunchBtn"),
   enableMaxExtendMinutes: $("#enableMaxExtendMinutes"),
   maxExtendMinutesOptions: $("#maxExtendMinutesOptions"),
   preventWorkOrderDeletion: $("#preventWorkOrderDeletion"),
@@ -13183,6 +13196,89 @@ function syncWorkSupervisionSettingControls() {
   }
 }
 
+function populateManualLunchControls() {
+  const now = localDateTimeInputValues();
+  if (!els.manualLunchDate.value) els.manualLunchDate.value = now.date;
+  els.manualLunchDate.max = now.date;
+  if (!els.manualLunchTime.value) els.manualLunchTime.value = now.time.slice(0, 5);
+  const selected = new Set([...els.manualLunchEmployees.querySelectorAll("input:checked")].map((input) => input.value));
+  const employees = state.employees.filter((employee) => employee.role === "employee")
+    .slice().sort((a, b) => getEmployeeSummaryName(a).localeCompare(getEmployeeSummaryName(b), "vi"));
+  els.manualLunchEmployees.innerHTML = employees.map((employee) => `
+    <label><input type="checkbox" value="${escapeHtml(employee.uid)}" ${selected.has(employee.uid) ? "checked" : ""} />
+      <span>${escapeHtml(getEmployeeSummaryName(employee))}</span></label>`).join("")
+    || '<p class="work-order-setting-help">Đang tải danh sách nhân viên. Hãy mở lại Cài đặt sau khi đồng bộ xong.</p>';
+  [els.manualLunchPickHour, els.manualLunchPickMinute].forEach((select, index) => {
+    select.innerHTML = Array.from({ length: index === 0 ? 24 : 60 }, (_, value) =>
+      `<option value="${String(value).padStart(2, "0")}">${String(value).padStart(2, "0")}</option>`).join("");
+  });
+  syncManualLunchTimePicker();
+}
+
+function syncManualLunchTimePicker() {
+  const value = normalize24HourTimeValue(els.manualLunchTime.value);
+  if (!value) return;
+  els.manualLunchPickHour.value = value.slice(0, 2);
+  els.manualLunchPickMinute.value = value.slice(3, 5);
+}
+
+els.manualLunchTime?.addEventListener("change", () => {
+  const value = normalize24HourTimeValue(els.manualLunchTime.value);
+  if (value) els.manualLunchTime.value = value.slice(0, 5);
+  syncManualLunchTimePicker();
+});
+els.manualLunchTimePicker?.addEventListener("toggle", () => {
+  if (els.manualLunchTimePicker.open) syncManualLunchTimePicker();
+});
+els.manualLunchApplyTime?.addEventListener("click", () => {
+  els.manualLunchTime.value = `${els.manualLunchPickHour.value}:${els.manualLunchPickMinute.value}`;
+  els.manualLunchTimePicker.open = false;
+});
+
+// Reuse the same request ID after a network failure: the server may have
+// committed even when the response was lost. Changing inputs starts a new request.
+let manualLunchAttempt = null;
+els.manualLunchForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (els.createManualLunchBtn.disabled) return;
+  const result = els.manualLunchResult;
+  result.textContent = "";
+  if (!isAdminProfile() || !hasValidWorkOrderSettingsAuthorization()) {
+    result.textContent = "Phiên Cài đặt đã hết hạn. Hãy đóng và mở lại Cài đặt để xác thực.";
+    return;
+  }
+  const employeeUids = [...els.manualLunchEmployees.querySelectorAll("input:checked")].map((input) => input.value).sort();
+  const date = els.manualLunchDate.value;
+  const time = els.manualLunchTime.value.trim();
+  const hours = Number(els.manualLunchHours.value), minutesPart = Number(els.manualLunchMinutes.value);
+  const minutes = hours * 60 + minutesPart;
+  const atMs = Date.parse(`${date}T${time}:00+07:00`);
+  if (!employeeUids.length) { result.textContent = "Hãy chọn ít nhất một nhân viên."; return; }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !Number.isFinite(atMs) || atMs > Date.now()) {
+    result.textContent = "Hãy chọn ngày giờ hiện tại hoặc quá khứ, theo định dạng 24 giờ HH:mm."; return;
+  }
+  if (!Number.isInteger(hours) || !Number.isInteger(minutesPart) || hours < 0 || minutesPart < 0
+    || minutesPart > 59 || minutes <= 0 || minutes > 168 * 60) {
+    result.textContent = "Thời gian nghỉ trưa phải lớn hơn 0 và tối đa 168 giờ; phút từ 00 đến 59."; return;
+  }
+  const payload = { date, time, minutes, employeeUids };
+  const signature = JSON.stringify(payload);
+  if (manualLunchAttempt?.signature !== signature) manualLunchAttempt = { signature, requestId: crypto.randomUUID() };
+  setButtonLoading(els.createManualLunchBtn, true, "Đang tạo Phiếu...");
+  try {
+    const response = await createCompletedLunchBreaksCallable({ ...payload, requestId: manualLunchAttempt.requestId,
+      authorizationToken: state.workOrderSettingsAuthorizationToken });
+    result.textContent = `Đã tạo ${response.data.createdCount} Phiếu nghỉ trưa đã hoàn thành, mỗi Phiếu ${formatMinutes(minutes)}. Không gửi thông báo cho nhân viên.`;
+    manualLunchAttempt = null;
+    els.manualLunchEmployees.querySelectorAll("input").forEach((input) => { input.checked = false; });
+  } catch (error) {
+    console.error("Không tạo được Phiếu nghỉ trưa đã hoàn thành:", error);
+    result.textContent = error?.message || "Không tạo được Phiếu. Hãy thử lại.";
+  } finally {
+    setButtonLoading(els.createManualLunchBtn, false);
+  }
+});
+
 function openWorkOrderSettingsModal() {
   if (!isAdminProfile()) {
     toast("Chỉ Admin được thay đổi Cài đặt Phiếu công việc.", "error");
@@ -13246,6 +13342,7 @@ function openWorkOrderSettingsModal() {
 
   syncWorkOrderSettingsLimitControls();
   syncWorkSupervisionSettingControls();
+  populateManualLunchControls();
   els.workOrderSettingsModal?.classList.remove("hidden");
   els.workOrderSettingsModal?.setAttribute("aria-hidden", "false");
   document.body.classList.add("work-order-settings-open");
