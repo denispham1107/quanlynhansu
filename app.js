@@ -1,5 +1,5 @@
 import { firebaseConfig } from "./firebase-config.js?v=20260905-push-vapid-fix-v67";
-import { subscribeProgressively, createSyncRecovery } from "./startup-sync.mjs?v=20261127-manual-lunch-v152";
+import { subscribeProgressively, createSyncRecovery } from "./startup-sync.mjs?v=20261201-preserve-admin-page-v153";
 import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   getAuth,
@@ -3140,7 +3140,24 @@ function getTaskSubmittedAtMs(task) {
     || 0;
 }
 
+function isAdminPageProtectedFromAutomaticNavigation() {
+  return isAdminProfile() && [els.imageGalleryView, els.employeeManagerView, els.employeeStatusHistoryModal]
+    .some((view) => view && !view.classList.contains("hidden"));
+}
+
+function cancelAdminAutoScrollToSubmittedTask() {
+  state.adminAutoScrollSubmittedTaskId = "";
+  if (state.adminAutoScrollSubmittedTaskTimer !== null) {
+    window.clearTimeout(state.adminAutoScrollSubmittedTaskTimer);
+    state.adminAutoScrollSubmittedTaskTimer = null;
+  }
+}
+
 function scrollToSubmittedTaskWithRetry(taskId, attempt = 0) {
+  if (isAdminPageProtectedFromAutomaticNavigation()) {
+    cancelAdminAutoScrollToSubmittedTask();
+    return;
+  }
   if (!taskId || state.adminAutoScrollSubmittedTaskId !== taskId) return;
 
   const task = state.tasks.find((item) => item.id === taskId);
@@ -3164,6 +3181,10 @@ function scrollToSubmittedTaskWithRetry(taskId, attempt = 0) {
 
 function scheduleAdminAutoScrollToSubmittedTask(tasks = []) {
   if (!state.user || !isAdminProfile()) return;
+  if (isAdminPageProtectedFromAutomaticNavigation()) {
+    cancelAdminAutoScrollToSubmittedTask();
+    return;
+  }
 
   const target = tasks
     .filter((task) => task?.id && task.status === "submitted")
@@ -3178,6 +3199,10 @@ function scheduleAdminAutoScrollToSubmittedTask(tasks = []) {
 
   state.adminAutoScrollSubmittedTaskTimer = window.setTimeout(() => {
     state.adminAutoScrollSubmittedTaskTimer = null;
+    if (isAdminPageProtectedFromAutomaticNavigation()) {
+      cancelAdminAutoScrollToSubmittedTask();
+      return;
+    }
 
     const freshTask = state.tasks.find((item) => item.id === target.id);
     if (!freshTask || freshTask.status !== "submitted" || !state.user || !isAdminProfile()) {
@@ -3207,6 +3232,12 @@ function queuePushTaskOpen(taskId) {
   let attempts = 0;
   const tryOpen = () => {
     attempts += 1;
+    // A notification click can navigate immediately. A late retry must not
+    // take over a page the Admin chose while waiting for the task to load.
+    if (attempts > 1 && isAdminPageProtectedFromAutomaticNavigation()) {
+      state.pendingPushTaskId = "";
+      return;
+    }
     const task = state.tasks.find((item) => item.id === normalizedTaskId);
     if (task) {
       state.pendingPushTaskId = "";
@@ -3551,6 +3582,7 @@ function showTaskInCurrentDashboard(task) {
 }
 
 function scrollToTaskCard(taskId) {
+  if (isAdminPageProtectedFromAutomaticNavigation()) return false;
   const selector = `[data-task-card][data-task-id="${getSafeSelectorValue(taskId)}"]`;
   const target = document.querySelector(selector);
 
@@ -7017,6 +7049,7 @@ function openEmployeeStatusHistoryModal() {
     return;
   }
 
+  cancelAdminAutoScrollToSubmittedTask();
   renderEmployeeStatusHistory();
   els.employeeStatusHistoryModal?.classList.remove("hidden");
   els.employeeStatusHistoryModal?.setAttribute("aria-hidden", "false");
@@ -8070,6 +8103,7 @@ function openWorkTemplatePage() {
 function openEmployeeManagerPage() {
   if (!requirePermission("accessEmployeeManager", "Tài khoản của bạn chưa được cấp quyền truy cập trang Danh sách nhân viên.")) return;
 
+  cancelAdminAutoScrollToSubmittedTask();
   els.adminView.classList.add("hidden");
   els.workTemplateView?.classList.add("hidden");
   els.photoReportView?.classList.add("hidden");
@@ -18426,6 +18460,7 @@ function openImageGalleryPage() {
     toast("Chỉ Admin được mở trang Hình ảnh.", "error");
     return;
   }
+  cancelAdminAutoScrollToSubmittedTask();
   setMobileTaskPanelMenuOpen(false);
   state.imageGalleryReturnScrollY = window.scrollY || 0;
   state.imageGalleryDateFilter = { mode: "today", single: "", from: "", to: "" };

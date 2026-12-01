@@ -94,6 +94,23 @@ const server = createServer((request, response) => {
       state.workOrderSettingsAuthorizationExpiresAt=Date.now()+600000;
       openWorkOrderSettingsModal();
     };
+    window.__adminNavigationTest = {
+      open(page, queueFirst=false) {
+        closeWorkOrderSettingsModal(); closeEmployeeStatusHistoryModal();
+        if(!els.imageGalleryView.classList.contains('hidden')) backFromImageGalleryPage();
+        backToAdminDashboard();
+        const task={id:'new-submission',status:'submitted',title:'Công việc vừa báo hoàn thành',submittedAt:Timestamp.now()};
+        state.tasks=[...state.tasks.filter(item=>item.id!==task.id),task];
+        if(queueFirst) scheduleAdminAutoScrollToSubmittedTask([task]);
+        if(page==='images') openImageGalleryPage();
+        else { openEmployeeManagerPage(); if(page==='history') openEmployeeStatusHistoryModal(); }
+      },
+      submit() { scheduleAdminAutoScrollToSubmittedTask(state.tasks.filter(task=>task.status==='submitted')); },
+      read() { return {images:!els.imageGalleryView.classList.contains('hidden'),employees:!els.employeeManagerView.classList.contains('hidden'),
+        history:!els.employeeStatusHistoryModal.classList.contains('hidden'),dashboard:!els.adminView.classList.contains('hidden'),
+        queued:state.adminAutoScrollSubmittedTaskId,filters:JSON.stringify([state.adminStatusFilter,state.adminDateFilter,state.imageGalleryDateFilter])}; },
+      back() { closeEmployeeStatusHistoryModal(); if(!els.imageGalleryView.classList.contains('hidden')) backFromImageGalleryPage();else backToAdminDashboard(); }
+    };
   `);
   if (file === "startup-sync.mjs") content = Buffer.from(content.toString().replace("timeoutMs = 8000", "timeoutMs = 500"));
   response.setHeader("Content-Type", file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css" : /\.(?:js|mjs)$/.test(file) ? "text/javascript" : "application/octet-stream");
@@ -168,6 +185,34 @@ try {
   assert.match(lr.error,/hiện tại hoặc quá khứ/); assert.ok(lr.settingsOpen);
   assert.deepEqual(errors,[]);
   console.log('PASS | Manual lunch runtime: 24h picker, multi employee, retry, duration and future validation');
+  for(const [width,height] of [[320,700],[375,812],[390,844],[430,932],[844,390],[932,430],[1440,900]]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<1100});
+    for(const page of ['images','employees','history']) {
+      const response=await send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+        const nav=window.__adminNavigationTest;
+        nav.open('${page}',true);
+        await new Promise(done=>setTimeout(done,400));
+        window.scrollTo({top:120,behavior:'instant'});
+        const before={...nav.read(),scrollY};
+        const name=document.getElementById('employeeName');
+        if(name) name.value='Nội dung Admin đang nhập';
+        nav.submit();nav.submit();
+        await new Promise(done=>setTimeout(done,500));
+        const after={...nav.read(),scrollY};
+        const retained=!name||name.value==='Nội dung Admin đang nhập';
+        nav.back();
+        return {before,after,retained,manualBack:nav.read().dashboard};
+      })()`});
+      const r=response.result.value;
+      assert.deepEqual(r.after,r.before,`${page} ${width}: sự kiện nền làm đổi trang/bộ lọc/vị trí cuộn`);
+      assert.ok(r.retained);assert.ok(r.manualBack);
+      assert.ok(page==='images'?r.after.images:r.after.employees);
+      if(page==='history') assert.ok(r.after.history);
+      assert.equal(r.after.dashboard,false);assert.equal(r.after.queued,'');
+    }
+    console.log(`PASS | Protected admin pages runtime ${width}x${height}: background submissions preserve page, history, filters and scroll`);
+  }
+  assert.deepEqual(errors,[],'No runtime errors during protected page navigation');
   const realSdk = await send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async () => {
     const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js');
     const f = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js');
